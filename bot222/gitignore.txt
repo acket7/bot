@@ -1,5 +1,0 @@
-__pycache__/
-*.pyc
-.env
-bot_state*.json
-trade_history.csv

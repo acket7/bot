@@ -1,6 +1,0 @@
-pyTelegramBotAPI
-pybit
-python-dotenv
-requests
-google-genai
-telethon
