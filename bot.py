@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import html
 import time
@@ -2111,12 +2112,15 @@ def monitor_price():
                 time.sleep(10)
                 continue
 
-            # Дедупликация по тексту ошибки: не спамит каждые 10с при постоянной ошибке,
+            # Дедупликация по тексту ошибки (убираем меняющийся ErrTime): не спамит каждые 10с при постоянной ошибке,
             # но сразу присылает, если возникла новая/другая ошибка.
-            err_sig = err_str.strip()[:200]
+            err_sig = re.sub(r'\(ErrTime:[^)]+\)', '', err_str).strip()[:200]
             if err_sig and err_sig != state.get("last_error_text", ""):
                 try:
-                    bot.send_message(ALLOWED_USER_ID, f"❌ <b>Ошибка в торговом цикле (BTCUSDT):</b>\n<code>{html.escape(err_str)}</code>", parse_mode="HTML")
+                    hint = ""
+                    if "from the usa" in err_str.lower() or "errcode: 403" in err_str.lower():
+                        hint = "\n\n💡 <b>Подсказка:</b> Bybit блокирует серверы США (403). Переключите регион Railway (Settings → Deploy → Regions) на <b>EU West (Amsterdam)</b> или <b>Singapore</b>."
+                    bot.send_message(ALLOWED_USER_ID, f"❌ <b>Ошибка в торговом цикле (BTCUSDT):</b>\n<code>{html.escape(err_str)}</code>{hint}", parse_mode="HTML")
                     state["last_error_text"] = err_sig
                     state["error_notified"] = True
                     save_state(state)
