@@ -45,7 +45,11 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-4-hydrogen"
 if not BOT_TOKEN:
     print("CRITICAL ERROR: Telegram Bot Token is missing in environment variables!")
 
+BYBIT_PROXY = os.getenv("BYBIT_PROXY") or os.getenv("BYBIT_HTTP_PROXY")
+
 session = HTTP(testnet=False, demo=DEMO_MODE, api_key=API_KEY, api_secret=API_SECRET)
+if BYBIT_PROXY and hasattr(session, "client"):
+    session.client.proxies.update({"http": BYBIT_PROXY, "https": BYBIT_PROXY})
 bot = telebot.TeleBot(BOT_TOKEN)
 STATE_FILE = "bot_state_demo.json" if DEMO_MODE else "bot_state.json"
 
@@ -807,14 +811,34 @@ def check_keys_cmd(message):
     masked_key = f"{API_KEY[:4]}...{API_KEY[-4:]}" if API_KEY and len(API_KEY) > 8 else "Нет"
     env_desc = "🧪 <b>DEMO TRADING</b> (<code>api-demo.bybit.com</code>)" if DEMO_MODE else "🟢 <b>LIVE MAINNET</b> (<code>api.bybit.com</code>)"
 
+    ip_info_str = "не определен"
+    try:
+        ip_kwargs = {"timeout": 3}
+        if BYBIT_PROXY:
+            ip_kwargs["proxies"] = {"http": BYBIT_PROXY, "https": BYBIT_PROXY}
+        ip_resp = requests.get("https://ipinfo.io/json", **ip_kwargs).json()
+        ip_addr = ip_resp.get("ip", "?")
+        country = ip_resp.get("country", "?")
+        city = ip_resp.get("city", "")
+        org = ip_resp.get("org", "")
+        ip_info_str = f"<code>{ip_addr}</code> ({country}{f', {city}' if city else ''})"
+        if org:
+            ip_info_str += f" | <i>{html.escape(org[:40])}</i>"
+    except Exception:
+        pass
+
+    proxy_desc = "ВКЛ (BYBIT_PROXY)" if BYBIT_PROXY else "ВЫКЛ"
+
     reply = (
-        f"🔑 <b>Диагностика API ключей:</b>\n"
+        f"🔑 <b>Диагностика API ключей и сети:</b>\n"
         f"<b>Среда:</b> {env_desc}\n"
+        f"<b>IP для Bybit:</b> {ip_info_str}\n"
+        f"<b>Прокси:</b> {proxy_desc}\n"
         f"<b>API_KEY:</b> {key_status} ({masked_key})\n"
         f"<b>API_SECRET:</b> {secret_status}\n"
         f"<b>Длина KEY:</b> {len(API_KEY) if API_KEY else 0} симв.\n"
         f"<b>Длина SECRET:</b> {len(API_SECRET) if API_SECRET else 0} симв.\n\n"
-        f"<i>Для Demo-торговли ключи должны быть созданы на Bybit в режиме «Demo Trading» (переключатель в шапке Bybit -> API). Задайте их в Railway (BYBIT_DEMO_API_KEY / BYBIT_API_KEY) и сделайте Restart.</i>"
+        f"<i>Если IP определяется как US или Bybit отдает 403, проверьте, что в Railway после смены региона на EU West нажата кнопка Deploy, либо задайте европейский HTTP-прокси в BYBIT_PROXY.</i>"
     )
     bot.reply_to(message, reply, parse_mode="HTML")
 
@@ -2119,7 +2143,7 @@ def monitor_price():
                 try:
                     hint = ""
                     if "from the usa" in err_str.lower() or "errcode: 403" in err_str.lower():
-                        hint = "\n\n💡 <b>Подсказка:</b> Bybit блокирует серверы США (403). Переключите регион Railway (Settings → Deploy → Regions) на <b>EU West (Amsterdam)</b> или <b>Singapore</b>."
+                        hint = "\n\n💡 <b>Подсказка:</b> Bybit блокирует этот IP дата-центра (403). Проверьте /check_keys — если там не EU или Bybit всё равно режет IP Railway в Амстердаме, задайте европейский HTTP-прокси в <b>BYBIT_PROXY</b>."
                     bot.send_message(ALLOWED_USER_ID, f"❌ <b>Ошибка в торговом цикле (BTCUSDT):</b>\n<code>{html.escape(err_str)}</code>{hint}", parse_mode="HTML")
                     state["last_error_text"] = err_sig
                     state["error_notified"] = True
@@ -2161,12 +2185,30 @@ def setup_commands():
     bot.set_my_commands(commands)
 
 if __name__ == "__main__":
-    setup_commands()
+    try:
+        setup_commands()
+    except Exception as cmd_err:
+        print(f"setup_commands warning: {cmd_err}")
+
     if os.getenv("TG_API_ID") and os.getenv("TG_SESSION"):
         print("Запуск Userbot...")
         subprocess.Popen([sys.executable, "userbot.py"])
+
     t = threading.Thread(target=monitor_price, daemon=True)
     t.start()
+
     env_mode_str = "DEMO (api-demo.bybit.com)" if DEMO_MODE else "LIVE (api.bybit.com)"
     print(f"Бот BTCUSDT ({env_mode_str}) запущен!")
-    bot.polling(none_stop=True)
+
+    while True:
+        try:
+            bot.remove_webhook()
+        except Exception:
+            pass
+        try:
+            bot.infinity_polling(timeout=20, long_polling_timeout=15, skip_pending=False)
+        except Exception as poll_err:
+            print(f"Telegram polling error (перезапуск через 5с): {poll_err}")
+            time.sleep(5)
+        else:
+            time.sleep(5)
